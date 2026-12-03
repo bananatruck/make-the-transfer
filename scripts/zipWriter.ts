@@ -1,4 +1,4 @@
-// Writes zip archives for tests with Node's own zlib, independent of the app's reader.
+// Writes zip archives with Node's own zlib, independent of the app's reader. Used by the tests and by make-sample-zip.ts.
 import { crc32, deflateRawSync } from 'node:zlib'
 
 export interface ZipFile {

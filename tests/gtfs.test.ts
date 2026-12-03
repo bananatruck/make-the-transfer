@@ -6,7 +6,7 @@ import { FeedError, loadGtfsZip, parseFeed, routeStops, serviceRuns } from '../s
 import { plan } from '../src/core/plan.ts'
 import { localParts } from '../src/core/time.ts'
 import { ZipError, crc32, readZip } from '../src/core/zip.ts'
-import { filesToZip, makeZip } from './helpers.ts'
+import { filesToZip, makeZip } from '../scripts/zipWriter.ts'
 
 const FIXTURE = join(import.meta.dirname, 'fixtures', 'tiny-gtfs')
 const NY = 'America/New_York'
