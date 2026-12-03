@@ -13,4 +13,9 @@ export default tseslint.config(
     plugins: { 'react-hooks': reactHooks },
     rules: { ...reactHooks.configs.recommended.rules },
   },
+  {
+    // Vendored React Bits code is kept as close to upstream as possible; see THIRD_PARTY_NOTICES.md.
+    files: ['src/web/vendor/**'],
+    rules: { '@typescript-eslint/ban-ts-comment': 'off' },
+  },
 )
