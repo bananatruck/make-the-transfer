@@ -1,6 +1,6 @@
 # Make the Transfer - Devpost text
 
-Demo video: not recorded yet.
+Demo video: https://youtu.be/tuBu1KvIoRU
 
 ## Title
 
@@ -99,6 +99,8 @@ The code, tests and text were written during the event (from December 2, 2026) b
 - React (MIT); Vite, Vitest, TypeScript, ESLint, Testing Library, fast-check, ical.js and playwright-core as development tools.
 - AI coding agents wrote the code and text under Keshav's direction.
 - No dataset was reused: the sample timetable and the test feed were written for this project.
+- The demo video's narration voice is ElevenLabs text-to-speech, reading a script written for this project.
+- The demo video's opening image of Maya (a made-up scenario, not a real student) was made with Higgsfield.
 
 ## Built with
 
