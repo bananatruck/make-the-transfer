@@ -1,0 +1,6 @@
+stop_id,stop_name
+A,"Elm St, north side"
+X,Gullwing Exchange bus stand
+Q,Quarry Rd
+P,Gullwing Exchange platform
+Z,Zephyr Point

@@ -1,0 +1,283 @@
+// Reads the parts of a GTFS schedule feed this app needs, and says plainly what it leaves out.
+// Anything the app cannot use correctly is refused (FeedError) or left out with a note; nothing is guessed.
+
+import { csvObjects } from './csv.ts'
+import { addDays, isValidTimeZone, parseGtfsDate, parseGtfsTime, weekday, type IsoDate } from './time.ts'
+import { readZip } from './zip.ts'
+
+export class FeedError extends Error {
+  readonly problems: string[]
+  constructor(problems: string[]) {
+    super(problems.join(' '))
+    this.problems = problems
+  }
+}
+
+export interface Route {
+  id: string
+  shortName: string
+  longName: string
+  type: number
+}
+
+export interface Stop {
+  id: string
+  name: string
+}
+
+export interface Trip {
+  id: string
+  routeId: string
+  serviceId: string
+  headsign: string
+}
+
+export interface StopTime {
+  stopId: string
+  sequence: number
+  /** Seconds from the service day's reference point, or null when the feed leaves the time blank. */
+  arrival: number | null
+  departure: number | null
+  /** 1 means no pickup (you cannot board here). */
+  pickupType: number
+  /** 1 means no drop-off (you cannot get off here). */
+  dropOffType: number
+}
+
+export interface ServiceCalendar {
+  /** Index 0 is Sunday. */
+  days: boolean[]
+  start: IsoDate
+  end: IsoDate
+}
+
+export interface Feed {
+  agencyName: string
+  timezone: string
+  routes: Map<string, Route>
+  stops: Map<string, Stop>
+  trips: Map<string, Trip>
+  /** Each trip's stop times in stop_sequence order. */
+  stopTimes: Map<string, StopTime[]>
+  calendars: Map<string, ServiceCalendar>
+  /** Per service, dates added (1) or removed (2) by calendar_dates.txt. */
+  exceptions: Map<string, Map<IsoDate, 1 | 2>>
+  /** What the app left out or ignored, in plain words. */
+  notes: string[]
+}
+
+const REQUIRED: Record<string, string[]> = {
+  'agency.txt': ['agency_timezone'],
+  'stops.txt': ['stop_id'],
+  'routes.txt': ['route_id'],
+  'trips.txt': ['route_id', 'service_id', 'trip_id'],
+  'stop_times.txt': ['trip_id', 'stop_sequence'],
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+export function parseFeed(files: Map<string, string>): Feed {
+  const problems: string[] = []
+  const notes: string[] = []
+  for (const [name, cols] of Object.entries(REQUIRED)) {
+    if (!files.has(name)) problems.push(`The feed has no ${name}.`)
+    else {
+      const { columns } = csvObjects(files.get(name)!.split(/\r?\n/, 1)[0] ?? '')
+      const missing = cols.filter((c) => !columns.has(c))
+      if (missing.length) problems.push(`${name} has no ${missing.join(', ')} column.`)
+    }
+  }
+  if (!files.has('calendar.txt') && !files.has('calendar_dates.txt')) {
+    problems.push('The feed has neither calendar.txt nor calendar_dates.txt, so it does not say which days trips run.')
+  }
+  if (problems.length) throw new FeedError(problems)
+
+  const agencies = csvObjects(files.get('agency.txt')!).rows
+  const zones = [...new Set(agencies.map((a) => a.agency_timezone ?? ''))]
+  if (zones.length === 0) throw new FeedError(['agency.txt lists no agency.'])
+  if (zones.length > 1) {
+    throw new FeedError([`agency.txt names more than one timezone (${zones.join(', ')}); GTFS requires one, and this app will not pick.`])
+  }
+  const timezone = zones[0]!
+  if (!isValidTimeZone(timezone)) throw new FeedError([`agency.txt names the timezone "${timezone}", which this browser does not know.`])
+
+  const routes = new Map<string, Route>()
+  for (const r of csvObjects(files.get('routes.txt')!).rows) {
+    routes.set(r.route_id!, {
+      id: r.route_id!,
+      shortName: r.route_short_name ?? '',
+      longName: r.route_long_name ?? '',
+      type: Number(r.route_type ?? '3'),
+    })
+  }
+
+  const stops = new Map<string, Stop>()
+  for (const s of csvObjects(files.get('stops.txt')!).rows) {
+    stops.set(s.stop_id!, { id: s.stop_id!, name: s.stop_name || s.stop_id! })
+  }
+
+  // Trips defined by headway would need expanding into individual departures; leave them out rather than guess.
+  const frequencyTrips = new Set<string>()
+  if (files.has('frequencies.txt')) {
+    for (const f of csvObjects(files.get('frequencies.txt')!).rows) if (f.trip_id) frequencyTrips.add(f.trip_id)
+    if (frequencyTrips.size) {
+      notes.push(
+        `${plural(frequencyTrips.size, 'trip')} in frequencies.txt run "every N minutes" rather than at listed times; this app does not expand them and leaves them out.`,
+      )
+    }
+  }
+
+  const trips = new Map<string, Trip>()
+  for (const t of csvObjects(files.get('trips.txt')!).rows) {
+    if (frequencyTrips.has(t.trip_id!)) continue
+    if (!routes.has(t.route_id!)) continue
+    trips.set(t.trip_id!, { id: t.trip_id!, routeId: t.route_id!, serviceId: t.service_id!, headsign: t.trip_headsign ?? '' })
+  }
+
+  const stopTimes = new Map<string, StopTime[]>()
+  let badTimes = 0
+  let noStop = 0
+  for (const st of csvObjects(files.get('stop_times.txt')!).rows) {
+    const list = stopTimes.get(st.trip_id!) ?? (trips.has(st.trip_id!) ? [] : null)
+    if (!list) continue
+    if (!st.stop_id) {
+      // GTFS-Flex rows name a zone (location_id) instead of a stop.
+      noStop++
+      continue
+    }
+    const arrival = st.arrival_time ? parseGtfsTime(st.arrival_time) : null
+    const departure = st.departure_time ? parseGtfsTime(st.departure_time) : null
+    if ((st.arrival_time && arrival === null) || (st.departure_time && departure === null)) {
+      badTimes++
+      continue
+    }
+    list.push({
+      stopId: st.stop_id,
+      sequence: Number(st.stop_sequence),
+      arrival,
+      departure,
+      pickupType: Number(st.pickup_type || '0'),
+      dropOffType: Number(st.drop_off_type || '0'),
+    })
+    stopTimes.set(st.trip_id!, list)
+  }
+  for (const list of stopTimes.values()) list.sort((a, b) => a.sequence - b.sequence)
+  if (badTimes) notes.push(`${plural(badTimes, 'stop time')} had a time this app could not read and were left out.`)
+  if (noStop) notes.push(`${plural(noStop, 'stop time')} name a zone instead of a stop (GTFS-Flex); this app leaves them out.`)
+
+  const calendars = new Map<string, ServiceCalendar>()
+  if (files.has('calendar.txt')) {
+    const names = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+    for (const c of csvObjects(files.get('calendar.txt')!).rows) {
+      const start = parseGtfsDate(c.start_date ?? '')
+      const end = parseGtfsDate(c.end_date ?? '')
+      if (!start || !end) {
+        notes.push(`Service ${c.service_id} in calendar.txt has an unreadable start or end date and was left out.`)
+        continue
+      }
+      calendars.set(c.service_id!, { days: names.map((d) => c[d] === '1'), start, end })
+    }
+  }
+
+  const exceptions = new Map<string, Map<IsoDate, 1 | 2>>()
+  if (files.has('calendar_dates.txt')) {
+    for (const c of csvObjects(files.get('calendar_dates.txt')!).rows) {
+      const date = parseGtfsDate(c.date ?? '')
+      const type = c.exception_type === '1' ? 1 : c.exception_type === '2' ? 2 : null
+      if (!date || !type) continue
+      const m = exceptions.get(c.service_id!) ?? new Map<IsoDate, 1 | 2>()
+      m.set(date, type)
+      exceptions.set(c.service_id!, m)
+    }
+  }
+
+  if (files.has('transfers.txt')) {
+    notes.push('The feed has transfer rules (transfers.txt); this app ignores them and uses the walking time you set.')
+  }
+
+  const timed = [...stopTimes.values()].filter((l) => l.length >= 2).length
+  if (timed === 0) throw new FeedError(['No trip in this feed has two or more stops with times, so there is nothing to connect.'])
+
+  return {
+    agencyName: agencies.map((a) => a.agency_name).filter(Boolean).join(', '),
+    timezone,
+    routes,
+    stops,
+    trips,
+    stopTimes,
+    calendars,
+    exceptions,
+    notes,
+  }
+}
+
+/** Does a service run on a date, after calendar_dates.txt has added or removed it. */
+export function serviceRuns(feed: Feed, serviceId: string, date: IsoDate): boolean {
+  const exception = feed.exceptions.get(serviceId)?.get(date)
+  if (exception === 1) return true
+  if (exception === 2) return false
+  const c = feed.calendars.get(serviceId)
+  return !!c && date >= c.start && date <= c.end && c.days[weekday(date)] === true
+}
+
+/** The first date on or after `from`, within `limit` days, for which `test` holds. */
+export function firstDate(from: IsoDate, test: (d: IsoDate) => boolean, limit = 400): IsoDate | null {
+  for (let k = 0; k < limit; k++) {
+    const d = addDays(from, k)
+    if (test(d)) return d
+  }
+  return null
+}
+
+export function routeLabel(r: Route): string {
+  if (r.shortName && r.longName) return `${r.shortName} ${r.longName}`
+  return r.shortName || r.longName || r.id
+}
+
+/** A route's stops in travel order, taken from its trip with the most stops. */
+export function routeStops(feed: Feed, routeId: string): Stop[] {
+  let best: StopTime[] = []
+  for (const t of feed.trips.values()) {
+    if (t.routeId !== routeId) continue
+    const list = feed.stopTimes.get(t.id) ?? []
+    if (list.length > best.length) best = list
+  }
+  const seen = new Set<string>()
+  const out: Stop[] = []
+  for (const st of best) {
+    if (seen.has(st.stopId)) continue
+    seen.add(st.stopId)
+    out.push(feed.stops.get(st.stopId) ?? { id: st.stopId, name: st.stopId })
+  }
+  return out
+}
+
+const decoder = new TextDecoder()
+
+/** Unpack a GTFS zip in memory and read it. Files may sit at the top or inside one folder. */
+export async function loadGtfsZip(bytes: Uint8Array): Promise<Feed> {
+  const raw = await readZip(bytes, (name) => /^([^/]+\/)?[a-z_]+\.txt$/.test(name))
+  const top = [...raw.keys()].filter((n) => !n.includes('/'))
+  let prefix = ''
+  let movedNote: string | null = null
+  if (!top.includes('stop_times.txt')) {
+    const folders = [...new Set([...raw.keys()].filter((n) => n.endsWith('/stop_times.txt')).map((n) => n.slice(0, n.indexOf('/') + 1)))]
+    if (folders.length === 1) {
+      prefix = folders[0]!
+      movedNote = `The feed files were inside the folder "${prefix.slice(0, -1)}"; they were read from there.`
+    } else if (folders.length > 1) {
+      throw new FeedError([`The zip holds more than one feed (${folders.join(', ')}); zip one feed at a time.`])
+    }
+  }
+  const files = new Map<string, string>()
+  for (const [name, data] of raw) {
+    if (prefix ? name.startsWith(prefix) && !name.slice(prefix.length).includes('/') : !name.includes('/')) {
+      files.set(name.slice(prefix.length), decoder.decode(data))
+    }
+  }
+  const feed = parseFeed(files)
+  if (movedNote) feed.notes.unshift(movedNote)
+  return feed
+}

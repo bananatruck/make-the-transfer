@@ -1,0 +1,285 @@
+// The full tool: the rider's choices, the answer, every bus with its train, the calendar file and the import.
+
+import { useMemo, useRef, useState } from 'react'
+import { FeedError, loadGtfsZip, routeLabel, routeStops, type Feed } from '../core/gtfs.ts'
+import { buildIcs } from '../core/ics.ts'
+import type { Leg } from '../core/plan.ts'
+import { formatInstant, isIsoDate, localParts, wholeMinutes } from '../core/time.ts'
+import { tripEvent } from '../core/trip.ts'
+import { ZipError } from '../core/zip.ts'
+import { SAMPLE_LABEL } from '../sample/sampleFeed.ts'
+import { SAMPLE_SOURCE, guessChoice, planFor, sampleChoice, tripRequest, type Choice, type Source } from './model.ts'
+import { Answer, Stepper, stopName } from './parts.tsx'
+import { verdict } from './Timeline.tsx'
+
+export function Planner({ initialDate }: { initialDate?: string }) {
+  const [source, setSource] = useState<Source>(SAMPLE_SOURCE)
+  const [choice, setChoice] = useState<Choice>(() => sampleChoice(initialDate))
+  const [showAll, setShowAll] = useState(false)
+  const plan = useMemo(() => planFor(source, choice), [source, choice])
+  const update = (patch: Partial<Choice>) => setChoice((c) => ({ ...c, ...patch }))
+  const { feed } = source
+  const t = (epoch: number) => formatInstant(epoch, feed.timezone, choice.date)
+
+  const target = plan.target
+  const near = target ? plan.connections.filter((c) => c.bus.alight >= target.board - 50 * 60 && c.bus.alight <= target.board + 12 * 60) : []
+  const rows = showAll || near.length === 0 ? plan.connections : near
+
+  const download = () => {
+    const e = tripEvent(feed, tripRequest(choice), plan, { sample: source.sample, stamp: Math.floor(Date.now() / 1000) })
+    if (!e) return
+    const url = URL.createObjectURL(new Blob([buildIcs(e)], { type: 'text/calendar;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `make-the-transfer-${choice.date}.ics`
+    document.body.append(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  return (
+    <div className="planner">
+      <div className={`source-banner${source.sample ? ' is-sample' : ''}`}>
+        {source.sample ? (
+          <p>
+            <strong>{SAMPLE_LABEL}.</strong> Quillmoor Transit and Brindle Coast Rail do not exist.
+          </p>
+        ) : (
+          <p>
+            <strong>Your timetable:</strong> {source.fileName} ({feed.agencyName || 'no agency name'}), read on this device. Times are as scheduled, not live.
+          </p>
+        )}
+      </div>
+
+      <div className="controls">
+        <label className="field">
+          <span className="field-label">Day you travel</span>
+          <input type="date" id="day" value={choice.date} onChange={(e) => isIsoDate(e.target.value) && update({ date: e.target.value, targetKey: null })} />
+        </label>
+        <label className="field field-wide">
+          <span className="field-label">Train you need</span>
+          <select
+            id="train"
+            value={target?.key ?? ''}
+            disabled={plan.trains.length === 0}
+            onChange={(e) => {
+              const tr = plan.trains.find((x) => x.key === e.target.value)
+              if (tr) update({ targetKey: tr.key, targetClock: localParts(tr.board, feed.timezone).seconds })
+            }}
+          >
+            {plan.trains.length === 0 && <option value="">No trains this day</option>}
+            {plan.trains.map((tr) => (
+              <option key={tr.key} value={tr.key}>
+                {t(tr.board)} to {tr.headsign || stopName(feed, choice.rail.toStopId)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Stepper id="walk" label="Walk inside the station" value={choice.walkMinutes} min={0} max={20} unit="min" onChange={(v) => update({ walkMinutes: v })} />
+        <Stepper id="margin" label="Safety margin" value={choice.marginMinutes} min={0} max={30} unit="min" onChange={(v) => update({ marginMinutes: v })} />
+      </div>
+
+      <Answer feed={feed} plan={plan} choice={choice} />
+
+      <div className="actions">
+        <button type="button" className="button button-accent" id="ics" disabled={!plan.recommended} onClick={download}>
+          {plan.recommended ? `Add the ${t(plan.recommended.bus.board)} trip to my calendar` : 'No trip to add'}
+        </button>
+        <span className="hint">Downloads an .ics file with a reminder 10 minutes before the bus.</span>
+      </div>
+
+      <section className="board" aria-labelledby="board-title">
+        <div className="board-head">
+          <h3 id="board-title">Every bus and the train it meets</h3>
+          {near.length > 0 && near.length < plan.connections.length && (
+            <button type="button" className="button button-quiet" onClick={() => setShowAll((s) => !s)} aria-expanded={showAll}>
+              {showAll ? 'Show buses near my train' : `Show all ${plan.connections.length} buses this day`}
+            </button>
+          )}
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Bus leaves {stopName(feed, choice.bus.fromStopId)}</th>
+                <th scope="col" className="optional">Reaches {stopName(feed, choice.bus.toStopId)}</th>
+                <th scope="col" className="optional-narrow">On the platform</th>
+                <th scope="col">Train it meets</th>
+                <th scope="col">Spare</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((c) => {
+                const kind = c.buffer !== null && c.buffer >= choice.marginMinutes * 60 ? 'make' : 'miss'
+                const isRec = c.bus.key === plan.recommended?.bus.key
+                const isObv = c.bus.key === plan.obvious?.bus.key && !isRec
+                return (
+                  <tr key={c.bus.key} className={isRec ? 'row-rec' : isObv ? 'row-obv' : undefined}>
+                    <td>
+                      {t(c.bus.board)}
+                      {isRec && <span className="tag tag-make">Take this one</span>}
+                      {isObv && target && verdict(c, target.board, choice.marginMinutes) === 'miss' && <span className="tag tag-miss">Fine on paper</span>}
+                    </td>
+                    <td className="optional">{t(c.bus.alight)}</td>
+                    <td className="optional-narrow">{t(c.ready)}</td>
+                    <td>{c.train ? t(c.train.board) : 'None after this bus'}</td>
+                    <td className={`spare spare-${kind}`}>
+                      {c.buffer === null ? '-' : `${wholeMinutes(c.buffer)} min`}
+                      <span className="spare-word">{c.buffer === null ? '' : kind === 'make' ? 'enough' : 'under margin'}</span>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        {plan.untimed > 0 && (
+          <p className="note">
+            {plan.untimed} {plan.untimed === 1 ? 'trip has' : 'trips have'} no time at one of your stops in this feed and {plan.untimed === 1 ? 'is' : 'are'} left out rather than guessed.
+          </p>
+        )}
+      </section>
+
+      <ImportPanel
+        source={source}
+        choice={choice}
+        onLoaded={(s) => {
+          setSource(s)
+          setChoice(s.sample ? sampleChoice(initialDate) : guessChoice(s.feed))
+          setShowAll(false)
+        }}
+        onLegs={(bus, rail) => update({ bus, rail, targetKey: null })}
+      />
+    </div>
+  )
+}
+
+function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Source) => void; onLegs: (bus: Leg, rail: Leg) => void }) {
+  const { source, choice, onLoaded, onLegs } = props
+  const [status, setStatus] = useState<{ kind: 'idle' | 'busy' | 'error' | 'done'; text: string; problems?: string[] }>({ kind: 'idle', text: '' })
+  const input = useRef<HTMLInputElement>(null)
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return
+    setStatus({ kind: 'busy', text: `Reading ${file.name} on this device...` })
+    try {
+      const feed = await loadGtfsZip(new Uint8Array(await file.arrayBuffer()))
+      onLoaded({ feed, sample: false, fileName: file.name })
+      setStatus({ kind: 'done', text: `Read ${file.name}: ${feed.routes.size} routes, ${feed.trips.size} trips. Pick your bus and train below.` })
+    } catch (err) {
+      if (err instanceof FeedError) setStatus({ kind: 'error', text: `${file.name} cannot be used:`, problems: err.problems })
+      else if (err instanceof ZipError) setStatus({ kind: 'error', text: `${file.name} cannot be opened:`, problems: [err.message] })
+      else setStatus({ kind: 'error', text: `${file.name} could not be read.`, problems: [String(err)] })
+    } finally {
+      if (input.current) input.current.value = ''
+    }
+  }
+
+  const feed = source.feed
+  return (
+    <section className="import" aria-labelledby="import-title">
+      <h3 id="import-title">Use your own timetable</h3>
+      <p>
+        Choose a GTFS schedule zip, the file transit agencies publish for trip planners. It is unpacked and read in this browser tab; nothing is uploaded.
+        Try <a href="./sample-gtfs.zip" download>the sample as a GTFS zip</a> to see how it works.
+      </p>
+      <div className="import-row">
+        <input ref={input} id="gtfs" type="file" accept=".zip,application/zip" className="visually-hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
+        <label htmlFor="gtfs" className="button button-ink">
+          Choose a GTFS zip
+        </label>
+        {!source.sample && (
+          <button type="button" className="button button-quiet" onClick={() => { onLoaded(SAMPLE_SOURCE); setStatus({ kind: 'idle', text: '' }) }}>
+            Back to the sample
+          </button>
+        )}
+      </div>
+      <div className={`import-status status-${status.kind}`} role="status">
+        {status.text && <p>{status.text}</p>}
+        {status.problems && (
+          <ul>
+            {status.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {!source.sample && (
+        <>
+          {feed.notes.length > 0 && (
+            <div className="feed-notes">
+              <p>What this app left out of your feed:</p>
+              <ul>
+                {feed.notes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="legs">
+            <LegPicker title="Your bus" feed={feed} leg={choice.bus} onChange={(bus) => onLegs(bus, choice.rail)} idPrefix="bus" />
+            <LegPicker title="Your train" feed={feed} leg={choice.rail} onChange={(rail) => onLegs(choice.bus, rail)} idPrefix="rail" />
+          </div>
+        </>
+      )}
+      <details className="unsupported">
+        <summary>What the import does not handle</summary>
+        <ul>
+          <li>Trips in frequencies.txt ("every 10 minutes") are left out, with a note saying how many.</li>
+          <li>transfers.txt is ignored; your walking time is used instead.</li>
+          <li>A trip with no time at your stop is left out rather than interpolated.</li>
+          <li>GTFS-Realtime delays, GTFS-Flex zones, fares and station pathways are not read.</li>
+          <li>Zip64 archives, encrypted zips and feeds over 150 MB unpacked are refused.</li>
+          <li>A feed with two agency timezones is refused, as GTFS requires one.</li>
+        </ul>
+      </details>
+    </section>
+  )
+}
+
+function LegPicker({ title, feed, leg, onChange, idPrefix }: { title: string; feed: Feed; leg: Leg; onChange: (l: Leg) => void; idPrefix: string }) {
+  const stops = routeStops(feed, leg.routeId)
+  return (
+    <fieldset className="leg">
+      <legend>{title}</legend>
+      <label className="field">
+        <span className="field-label">Route</span>
+        <select
+          id={`${idPrefix}-route`}
+          value={leg.routeId}
+          onChange={(e) => {
+            const s = routeStops(feed, e.target.value)
+            onChange({ routeId: e.target.value, fromStopId: s[0]?.id ?? '', toStopId: s.at(-1)?.id ?? '' })
+          }}
+        >
+          {[...feed.routes.values()].map((r) => (
+            <option key={r.id} value={r.id}>
+              {routeLabel(r)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span className="field-label">Get on at</span>
+        <select id={`${idPrefix}-from`} value={leg.fromStopId} onChange={(e) => onChange({ ...leg, fromStopId: e.target.value })}>
+          {stops.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span className="field-label">Get off at</span>
+        <select id={`${idPrefix}-to`} value={leg.toStopId} onChange={(e) => onChange({ ...leg, toStopId: e.target.value })}>
+          {stops.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    </fieldset>
+  )
+}

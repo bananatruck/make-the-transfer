@@ -1,0 +1,3 @@
+route_id,agency_id,route_short_name,route_long_name,route_type
+BUS1,GT,1,Elm Crosstown,3
+TRAM,GT,T,Harbour Tram,0
