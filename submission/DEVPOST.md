@@ -29,12 +29,13 @@ The date is in November because the SamTrans file on the developer page, as of D
 ## Built, tested, improved
 
 - What each test or check found and what changed as a result, with commit hashes, is recorded in https://github.com/bananatruck/make-the-transfer/blob/main/docs/ITERATION.md.
-- Loading the real SamTrans and Caltrain feeds on December 10 found three faults, each fixed the same day:
+- Loading the real SamTrans and Caltrain feeds on December 10 found four faults, each fixed the same day:
   - The import took one zip, and the two agencies publish separate ones; it now takes the bus agency's zip and the train agency's, and keeps their IDs apart (`d9da35e`).
   - Caltrain's Local Weekday route offered 24 of its 48 stops, one direction only, because each station has a stop per platform; it now offers all 48 (`bbc1e02`).
   - The expired SamTrans file made every day read "No bus runs on this day."; the app now names the dates the timetable covers (`c2e358f`).
+  - Caltrain lists Local, Limited and Express trains as separate routes, so choosing "Local Weekday" hid the Limited at 7:18 am and the Express at 7:49 am from Redwood City; the train may now take any route between the two stations, and each train names its route (`588609a`).
 - Earlier, a timing test showed the CSV reader was quadratic (80,000 rows took 2,980 ms); after the fix, 500,000 rows took between 386 and 1,078 ms over three runs (`d7eb03d`).
-- `pnpm test` runs 79 tests in 10 files, and `pnpm smoke` drives the production build in Chrome at 1440 and 390 px wide through 47 checks, including both imports with no network request.
+- `pnpm test` runs 82 tests in 11 files, and `pnpm smoke` drives the production build in Chrome at 1440 and 390 px wide through 53 checks, including both imports with no network request.
 
 ## The story (a scenario)
 
@@ -76,12 +77,13 @@ The answer is shown as the gap between two lines, and the app says in one senten
 
 The hero of the page is the real planner on the sample timetable, moving the margin between 1 and 5 minutes so the recommendation visibly changes from the 7:22 to the 7:07.
 The same planner reads the real SamTrans and Caltrain files and gives the answer quoted above.
-`pnpm smoke` passes 47 checks in Chrome, including the planner by keyboard, the .ics download, and importing one zip and two zips with no network request.
+`pnpm smoke` passes 53 checks in Chrome, including the planner by keyboard, the .ics download, and importing one zip and two zips with no network request.
 
 ### Usefulness and experience
 
 The walk inside the station and the margin are the two settings, each a stepper; everything else follows.
 With two zips, the bus picker offers only the bus agency's routes and the train picker only the train agency's, and "Get off at" lists only stops the route reaches after your boarding stop.
+The train may be on any of the train agency's routes between your two stations, and each one is named: "8:03 am Local Weekday", "7:49 am Express".
 It works on a phone at 390 px wide, keyboard focus is visible, "make" and "miss" each have a shape and words besides colour, and the motion is off under reduced motion.
 
 ### Clarity and iteration
@@ -101,14 +103,14 @@ A hand-written test feed proves the rules; only the agencies' own files showed w
 
 ## What's next
 
-- Let the train leg ride any of the train agency's routes between the two stations: Caltrain lists Local, Limited and Express as separate routes, and today the app shows one at a time.
+- More than one bus route feeding the same train.
 - Live delays from GTFS-Realtime, shown as a warning, not a change to the timetable answer.
 - Walking times from a feed's station pathways, where the agency publishes them.
 
 ## Limits
 
 - Timetables only, no live positions.
-- One bus route and one rail route at a time; at most two zips.
+- One bus route at a time; at most two zips.
 - The walk inside the station is the rider's estimate; 3 minutes is only the default.
 - The sample timetable is invented; its agencies, routes and stations do not exist.
 - The GTFS import leaves out headway-based trips, transfer rules, flexible services and realtime data, and refuses zip64, encrypted zips and feeds over 150 MB unpacked.
@@ -122,7 +124,9 @@ Added on December 10, 2026:
 - The two-zip import ("Add the train agency's zip"), with each route picker limited to its own zip (`d9da35e`).
 - Both directions' stops for a route, so Caltrain offers all 48 (`bbc1e02`).
 - The dates a timetable covers, in the answer and in the day an expired timetable opens on (`c2e358f`).
+- The train leg taking any of the train agency's routes between the two stations, on by default, with each train naming its route (`588609a`).
 - `scripts/check-real-feeds.ts` and the README section "Try it with SamTrans and Caltrain" (`6aa8a62`).
+- A visible keyboard focus ring on the second zip button (`5e26002`).
 - A test of the sample zip that no longer depends on the Node version's zlib (`d794f1a`).
 
 ## Third-party software, data and AI tools

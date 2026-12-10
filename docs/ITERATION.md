@@ -74,7 +74,12 @@ These are checks that passed the first time; they are listed so the record is co
   Commit: `c2e358f`.
 - Result on the real zips, for 2026-11-12, with the default 3-minute walk (not measured at Redwood City) and a 5-minute margin, for the 8:03 am Local Weekday train north: "Take the 6:45 am bus, not the 7:00 am. The 7:00 am bus puts you on the platform 1 minute before the 8:03 am train, under your 5-minute margin. The 6:45 am bus leaves you 16 minutes."
   The full output is in the README under "Try it with SamTrans and Caltrain".
-- Not fixed: the train leg rides one route of the train feed, and Caltrain lists Local, Limited and Express trains as separate routes, so a faster train between the same two stations on another route is not offered.
+- Fault: Caltrain lists its Local, Limited and Express trains as separate routes, and the train leg rode only the one chosen, so with "Local Weekday" the planner never offered the Limited at 7:18 am or the Express at 7:49 am from Redwood City.
+  Change: a leg may also take other routes between the same two stops; for an imported feed the train picker has "Also take this agency's other routes between these two stops", on by default, and every train names its route.
+  Test: `tests/anyRoute.test.ts`, written to fail first, with an express added to the synthetic feed as its own route; `check-real-feeds.ts --any-route` lists the real Limited and Express trains.
+  Commit: `588609a`.
+- Fault: the new "Add the train agency's zip" button showed no focus ring when reached by keyboard, because the style passed the hidden input's focus to its label only for the first button.
+  Change: the same rule covers both buttons (`5e26002`); the smoke test now presses Tab to the second button and checks its outline, and fails without the fix (`588609a`).
 
 ## 8. A test that depended on the Node version
 

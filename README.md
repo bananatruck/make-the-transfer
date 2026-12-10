@@ -27,6 +27,7 @@ The planner reads both: choose the bus agency's zip, then press "Add the train a
 2. In the planner, press "Choose a GTFS zip" and pick the SamTrans zip, then "Add the train agency's zip" and pick the Caltrain zip.
 3. Your bus: route 296, get on at "E Bayshore Rd & Donohoe St", get off at "Redwood City Caltrain-Lane A".
    Your train: "Local Weekday", get on at "Redwood City Caltrain Northbound", get off at "San Francisco Caltrain Northbound".
+   "Also take this agency's other routes between these two stops" is on, so Caltrain's Limited and Express trains between the two stations are offered too; each train names its route.
 4. Set the day to 2026-11-12 and the train to 8:03 am.
 
 The SamTrans zip on the developer page, as read on 2026-12-10, covers only 2026-09-20 to 2026-11-14 (its `feed_info.txt` and its file name say so), so pick a day up to November 14.
@@ -54,6 +55,20 @@ On 2026-12-10, with the zips downloaded that day, it printed:
       bus  7:00 am  reaches  7:59 am  on the platform  8:02 am  1 min before the 8:03 am  <- fine on paper
 
     Trains offered: 35, from 6:33 am (2026-11-12).
+
+With `--any-route` (the app's default for imported feeds) the plan for the 8:03 am train is the same, and the trains it may take include Caltrain's other routes; it printed:
+
+    Trains from 7:00 to 9:00 am:
+       7:03 am  Local Weekday, reaches San Francisco Caltrain Northbound at 7:46 am
+       7:18 am  Limited, reaches San Francisco Caltrain Northbound at 7:53 am
+       7:33 am  Local Weekday, reaches San Francisco Caltrain Northbound at 8:16 am
+       7:49 am  Express, reaches San Francisco Caltrain Northbound at 8:22 am
+       8:03 am  Local Weekday, reaches San Francisco Caltrain Northbound at 8:46 am
+       8:18 am  Limited, reaches San Francisco Caltrain Northbound at 8:53 am
+       8:34 am  Local Weekday, reaches San Francisco Caltrain Northbound at 9:16 am
+       8:49 am  Express, reaches San Francisco Caltrain Northbound at 9:22 am
+
+    Trains offered: 50, from 6:18 am (2026-11-12).
 
 The 3-minute walk from the bus bay to the platform is the app's default, not a walk anyone measured at Redwood City; set your own.
 These are scheduled times, not live ones.
@@ -109,9 +124,8 @@ It refuses or leaves out, with a note, rather than guess:
 ## Limits
 
 - It reads timetables, not live positions. A late bus is what the margin is for.
-- One bus route and one rail line at a time; it does not search for routes.
-- The train leg rides one route of the train feed.
-  Caltrain publishes its Local, Limited and Express trains as separate routes, so with "Local Weekday" chosen a Limited or Express train between the same two stations is not offered; choose that route to see its trains.
+- One bus route at a time; it does not search for routes.
+  The train leg may take any route of the train feed between your two stations (on by default for an imported feed, since Caltrain lists Local, Limited and Express separately), but all its trains must stop at both stations.
 - At most two zips: the bus agency's and the train agency's.
 - The walk inside the station is your estimate.
 - The default day is today in the feed's timezone, or the next day the bus runs; a timetable that has already ended opens on its last weekday with a bus.
@@ -124,7 +138,7 @@ Requires Node 22.18 or later and pnpm 10.
     pnpm dev          # local site
     pnpm lint
     pnpm typecheck
-    pnpm test         # 79 tests in 10 files
+    pnpm test         # 82 tests in 11 files
     pnpm build
     pnpm smoke        # needs Chrome or Chromium; set CHROMIUM_PATH if it is not /usr/bin/google-chrome
 
@@ -137,9 +151,10 @@ Requires Node 22.18 or later and pnpm 10.
 - `tests/gtfs.test.ts`: the hand-written synthetic feed in `tests/fixtures/tiny-gtfs` (byte order mark, CRLF, quoted names, calendar exceptions, a headway trip, a blank time, a train that does not pick up, a bus past 24:00), read from its folder and from an Info-ZIP zip; and the feeds the reader refuses.
 - `tests/merge.test.ts`: the synthetic feed split into a bus-only zip and a rail-only zip that reuse each other's IDs; merged, they give the same plan as the single feed on every day of a week, and feeds in two timezones are refused.
 - `tests/coverage.test.ts`: the dates a timetable covers, the sentence for a day outside them, and the day an expired timetable opens on.
+- `tests/anyRoute.test.ts`: a train leg that also takes an express published as its own route, and the calendar event naming the train's route.
 - `tests/ics.test.ts`: the calendar file parsed back with ical.js, an independent parser.
 - `tests/planner.test.tsx`: the planner and landing page with Testing Library, including the margin changed by keyboard.
-- `scripts/smoke.ts`: the production build in Chrome at 1440 and 390 px wide and with reduced motion, plus a dark-scheme screenshot for review (47 checks); it imports the one-zip and the two-zip test feeds and checks no request leaves the page.
+- `scripts/smoke.ts`: the production build in Chrome at 1440 and 390 px wide and with reduced motion, plus a dark-scheme screenshot for review (53 checks); it imports the one-zip and the two-zip test feeds and checks no request leaves the page.
   With `REAL_BUS_ZIP` and `REAL_RAIL_ZIP` set to downloaded zips it also imports those (never in CI, as the feeds are not in the repository).
 
 What testing found and what changed as a result is in [docs/ITERATION.md](docs/ITERATION.md).
