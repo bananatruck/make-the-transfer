@@ -54,3 +54,31 @@ These are checks that passed the first time; they are listed so the record is co
 - GTFS times past 24:00 and the clock-change days of 2026 in Los Angeles: `tests/time.test.ts`.
 - The calendar file, parsed back with ical.js, including 300 generated pairs of summary and description in arbitrary Unicode text: `tests/ics.test.ts`.
 - Importing the hand-written feed in `tests/fixtures/tiny-gtfs` makes no network request: `pnpm smoke`.
+
+## 7. Real SamTrans and Caltrain feeds (December 10)
+
+- Test: a review on December 10 loaded the agencies' own GTFS zips, downloaded that day from https://www.samtrans.com/developer and https://www.caltrain.com/developer-resources, for the Peninsula transfer the app is for: SamTrans route 296 to Redwood City, then a Caltrain train north.
+  The feeds are not in this repository; `scripts/check-real-feeds.ts` takes their paths.
+- Fault: the import took one zip, and SamTrans and Caltrain publish separate ones, so the transfer could not be planned at all.
+  Change: `mergeFeeds` joins a bus zip and a train zip, prefixing every ID with its feed's number because the agencies' IDs can collide, and refuses two timezones with a plain sentence; the planner has "Add the train agency's zip", and each route picker offers only its own zip's routes.
+  Test: the synthetic feed split into a bus-only and a rail-only zip that reuse each other's IDs gives the same plan as the single feed on every day of a week (`tests/merge.test.ts`); the smoke test imports the two zips with no network request.
+  Commit: `d9da35e`.
+- Fault: Caltrain's "Local Weekday" route offered 24 of its 48 stops, northbound only.
+  Caltrain has a northbound and a southbound stop for each station, and the stop list came from the single trip with the most stops.
+  Change: the stops of every trip are merged in travel order; a route defaults to the ends of its longest trip, and "Get off at" lists only stops a trip reaches after the boarding stop.
+  Test: a fixture route whose two directions use different stop IDs, written to fail first (`tests/gtfs.test.ts`); on the real feed, Local Weekday now lists 48 stops.
+  Commit: `bbc1e02`.
+- Fault: the SamTrans zip on the developer page ends on 2026-11-14, so on December 10 the planner said only "No bus runs on this day."
+  Change: the answer now names the range ("This timetable covers Sun, Sep 20, 2026 to Sat, Nov 14, 2026.") and says the day is after it ends; an expired timetable opens on its last weekday with a bus.
+  Test: `tests/coverage.test.ts`.
+  Commit: `c2e358f`.
+- Result on the real zips, for 2026-11-12, with the default 3-minute walk (not measured at Redwood City) and a 5-minute margin, for the 8:03 am Local Weekday train north: "Take the 6:45 am bus, not the 7:00 am. The 7:00 am bus puts you on the platform 1 minute before the 8:03 am train, under your 5-minute margin. The 6:45 am bus leaves you 16 minutes."
+  The full output is in the README under "Try it with SamTrans and Caltrain".
+- Not fixed: the train leg rides one route of the train feed, and Caltrain lists Local, Limited and Express trains as separate routes, so a faster train between the same two stations on another route is not offered.
+
+## 8. A test that depended on the Node version
+
+- Test: `tests/sampleZip.test.ts` compared the committed `public/sample-gtfs.zip` with a freshly written one byte for byte.
+  On Node 26.13.1 the fresh zip was 8,274 bytes against the committed 8,244, with the same files inside: a newer zlib compresses the same text differently.
+- Change: the test compares the entry names in order and each entry's unpacked text, and still fails when the sample timetable changes without the zip being rewritten.
+- Commit: `d794f1a`.
