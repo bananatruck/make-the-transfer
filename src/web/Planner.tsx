@@ -5,7 +5,7 @@ import { FeedError, loadGtfsZip, routeEnds, routeLabel, routeStops, stopsAfter, 
 import { buildIcs } from '../core/ics.ts'
 import type { Leg } from '../core/plan.ts'
 import { formatInstant, isIsoDate, localParts, wholeMinutes } from '../core/time.ts'
-import { tripEvent } from '../core/trip.ts'
+import { trainName, tripEvent } from '../core/trip.ts'
 import { ZipError } from '../core/zip.ts'
 import { SAMPLE_LABEL } from '../sample/sampleFeed.ts'
 import { SAMPLE_SOURCE, guessChoice, importedSource, legRoutes, planFor, sampleChoice, tripRequest, type Choice, type Source } from './model.ts'
@@ -20,6 +20,8 @@ export function Planner({ initialDate }: { initialDate?: string }) {
   const update = (patch: Partial<Choice>) => setChoice((c) => ({ ...c, ...patch }))
   const { feed } = source
   const t = (epoch: number) => formatInstant(epoch, feed.timezone, choice.date)
+  // With other routes allowed, each train says which route it is on ("8:03 am Local Weekday").
+  const line = (routeId: string) => (choice.railAnyRoute ? ` ${trainName(feed, routeId)}` : '')
 
   const target = plan.target
   const near = target ? plan.connections.filter((c) => c.bus.alight >= target.board - 50 * 60 && c.bus.alight <= target.board + 12 * 60) : []
@@ -73,7 +75,8 @@ export function Planner({ initialDate }: { initialDate?: string }) {
             {plan.trains.length === 0 && <option value="">No trains this day</option>}
             {plan.trains.map((tr) => (
               <option key={tr.key} value={tr.key}>
-                {t(tr.board)} to {tr.headsign || stopName(feed, choice.rail.toStopId)}
+                {t(tr.board)}
+                {line(tr.routeId)} to {tr.headsign || stopName(feed, choice.rail.toStopId)}
               </option>
             ))}
           </select>
@@ -125,7 +128,7 @@ export function Planner({ initialDate }: { initialDate?: string }) {
                     </td>
                     <td className="optional">{t(c.bus.alight)}</td>
                     <td className="optional-narrow">{t(c.ready)}</td>
-                    <td>{c.train ? t(c.train.board) : 'None after this bus'}</td>
+                    <td>{c.train ? `${t(c.train.board)}${line(c.train.routeId)}` : 'None after this bus'}</td>
                     <td className={`spare spare-${kind}`}>
                       {c.buffer === null ? '-' : `${wholeMinutes(c.buffer)} min`}
                       <span className="spare-word">{c.buffer === null ? '' : kind === 'make' ? 'enough' : 'under margin'}</span>
@@ -152,13 +155,20 @@ export function Planner({ initialDate }: { initialDate?: string }) {
           setShowAll(false)
         }}
         onLegs={(bus, rail) => update({ bus, rail, targetKey: null })}
+        onAnyRoute={(railAnyRoute) => update({ railAnyRoute, targetKey: null })}
       />
     </div>
   )
 }
 
-function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Source) => void; onLegs: (bus: Leg, rail: Leg) => void }) {
-  const { source, choice, onLoaded, onLegs } = props
+function ImportPanel(props: {
+  source: Source
+  choice: Choice
+  onLoaded: (s: Source) => void
+  onLegs: (bus: Leg, rail: Leg) => void
+  onAnyRoute: (on: boolean) => void
+}) {
+  const { source, choice, onLoaded, onLegs, onAnyRoute } = props
   const [status, setStatus] = useState<{ kind: 'idle' | 'busy' | 'error' | 'done'; text: string; problems?: string[] }>({ kind: 'idle', text: '' })
   const input = useRef<HTMLInputElement>(null)
   const railInput = useRef<HTMLInputElement>(null)
@@ -248,7 +258,15 @@ function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Sour
           )}
           <div className="legs">
             <LegPicker title="Your bus" feed={feed} routes={legRoutes(source, 'bus')} leg={choice.bus} onChange={(bus) => onLegs(bus, choice.rail)} idPrefix="bus" />
-            <LegPicker title="Your train" feed={feed} routes={legRoutes(source, 'rail')} leg={choice.rail} onChange={(rail) => onLegs(choice.bus, rail)} idPrefix="rail" />
+            <LegPicker
+              title="Your train"
+              feed={feed}
+              routes={legRoutes(source, 'rail')}
+              leg={choice.rail}
+              onChange={(rail) => onLegs(choice.bus, rail)}
+              idPrefix="rail"
+              anyRoute={{ checked: !!choice.railAnyRoute, onChange: onAnyRoute }}
+            />
           </div>
         </>
       )}
@@ -267,8 +285,17 @@ function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Sour
   )
 }
 
-function LegPicker(props: { title: string; feed: Feed; routes: Route[]; leg: Leg; onChange: (l: Leg) => void; idPrefix: string }) {
-  const { title, feed, routes, leg, onChange, idPrefix } = props
+function LegPicker(props: {
+  title: string
+  feed: Feed
+  routes: Route[]
+  leg: Leg
+  onChange: (l: Leg) => void
+  idPrefix: string
+  /** For the train: also take the other routes between the same two stops. */
+  anyRoute?: { checked: boolean; onChange: (on: boolean) => void }
+}) {
+  const { title, feed, routes, leg, onChange, idPrefix, anyRoute } = props
   const stops = routeStops(feed, leg.routeId)
   // Only stops a trip reaches after the boarding stop, so the two stops never face opposite directions.
   const after = stopsAfter(feed, leg.routeId, leg.fromStopId)
@@ -320,6 +347,12 @@ function LegPicker(props: { title: string; feed: Feed; routes: Route[]; leg: Leg
           ))}
         </select>
       </label>
+      {anyRoute && (
+        <label className="check">
+          <input type="checkbox" id={`${idPrefix}-any`} checked={anyRoute.checked} onChange={(e) => anyRoute.onChange(e.target.checked)} />
+          <span>Also take this agency's other routes between these two stops (Caltrain lists Local, Limited and Express separately)</span>
+        </label>
+      )}
     </fieldset>
   )
 }

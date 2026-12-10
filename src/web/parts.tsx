@@ -80,7 +80,7 @@ export function Answer({ feed, plan, choice, live = true }: { feed: Feed; plan: 
         timezone={feed.timezone}
         marginMinutes={choice.marginMinutes}
         busLabel={`When each ${busName(feed, choice.bus.routeId)} reaches ${stopName(feed, choice.bus.toStopId)}, then your ${choice.walkMinutes} min walk`}
-        trainLabel={`${trainName(feed, choice.rail.routeId)} trains leave ${stopName(feed, choice.rail.fromStopId)}`}
+        trainLabel={`${choice.railAnyRoute ? 'Trains on any route' : `${trainName(feed, choice.rail.routeId)} trains`} leave ${stopName(feed, choice.rail.fromStopId)}`}
         summary={`${e.headline} ${e.detail}`}
       />
     </div>

@@ -46,6 +46,8 @@ export interface Choice {
   targetClock: number
   walkMinutes: number
   marginMinutes: number
+  /** Also take the train feed's other routes between the same two stations (Caltrain's Limited and Express beside the Local). */
+  railAnyRoute?: boolean
 }
 
 function hasBus(feed: Feed, leg: Leg, date: IsoDate): boolean {
@@ -108,13 +110,23 @@ export function guessChoice(source: Source): Choice {
     targetClock: 8 * 3600,
     walkMinutes: 3,
     marginMinutes: 5,
+    railAnyRoute: true,
   }
+}
+
+/** The train leg as planned: with `railAnyRoute`, every other route of the train's zip rides it too. */
+export function railLeg(source: Source, c: Choice): Leg {
+  if (!c.railAnyRoute) return c.rail
+  const others = legRoutes(source, 'rail')
+    .map((r) => r.id)
+    .filter((id) => id !== c.rail.routeId && id !== c.bus.routeId)
+  return { ...c.rail, otherRouteIds: others }
 }
 
 export function planFor(source: Source, c: Choice): Plan {
   return plan(source.feed, {
     bus: c.bus,
-    rail: c.rail,
+    rail: railLeg(source, c),
     date: c.date,
     settings: { walkMinutes: c.walkMinutes, marginMinutes: c.marginMinutes },
     targetKey: c.targetKey,

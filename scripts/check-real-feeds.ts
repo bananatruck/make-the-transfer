@@ -5,7 +5,10 @@
 //   node scripts/check-real-feeds.ts <bus.zip> <train.zip> --date 2026-11-12 \
 //     --bus-route 296 --bus-from "E Bayshore Rd & Donohoe St" --bus-to "Redwood City Caltrain-Lane A" \
 //     --rail-route "Local Weekday" --rail-from "Redwood City Caltrain Northbound" --rail-to "San Francisco Caltrain Northbound" \
-//     --train "8:03 am" [--walk 3] [--margin 5]
+//     --train "8:03 am" [--walk 3] [--margin 5] [--any-route]
+//
+// --any-route lets the train leg take any of the train zip's routes between the two stops, as the app does by default
+// (Caltrain publishes Local, Limited and Express as separate routes).
 //
 // Routes match by short name, long name or the label the app shows. Stops match by name; when several stops share a
 // name (two bus bays called "Lane A"), the one the route actually serves in that direction on that date is used.
@@ -31,6 +34,7 @@ const { values, positionals } = parseArgs({
     train: { type: 'string' },
     walk: { type: 'string', default: '3' },
     margin: { type: 'string', default: '5' },
+    'any-route': { type: 'boolean', default: false },
   },
 })
 
@@ -76,18 +80,24 @@ function findLeg(index: number, route: string, from: string, to: string): Leg {
 }
 
 const bus = findLeg(0, values['bus-route']!, values['bus-from']!, values['bus-to']!)
-const rail = findLeg(1, values['rail-route']!, values['rail-from']!, values['rail-to']!)
+const chosenRail = findLeg(1, values['rail-route']!, values['rail-from']!, values['rail-to']!)
+const otherRoutes = values['any-route']
+  ? [...feed.routes.keys()].filter((id) => id.startsWith(feedPrefix(1)) && id !== chosenRail.routeId)
+  : []
+const rail = { ...chosenRail, otherRouteIds: otherRoutes }
 const settings = { walkMinutes: Number(values.walk), marginMinutes: Number(values.margin) }
 const first = plan(feed, { bus, rail, date, settings, defaultTarget: defaultTargetFor(feed, date, 8 * 3600) })
 const t = (epoch: number) => formatInstant(epoch, feed.timezone, date)
 const wanted = values.train
-const target = wanted ? first.trains.find((tr) => t(tr.board) === wanted) : first.target
+const target = wanted ? first.trains.find((tr) => t(tr.board) === wanted && tr.routeId === chosenRail.routeId) : first.target
 if (wanted && !target) fail(`No train at ${wanted}; the trains this day are ${first.trains.map((tr) => t(tr.board)).join(', ')}.`)
 const p = plan(feed, { bus, rail, date, settings, targetKey: target?.key ?? null })
 
 const name = (id: string) => feed.stops.get(id)?.name ?? id
 console.log(`Bus:   ${files[0]!.feed!.agencyName} ${routeLabel(feed.routes.get(bus.routeId)!)}, ${name(bus.fromStopId)} to ${name(bus.toStopId)}`)
-console.log(`Train: ${files[1]!.feed!.agencyName} ${routeLabel(feed.routes.get(rail.routeId)!)}, ${name(rail.fromStopId)} to ${name(rail.toStopId)}`)
+console.log(
+  `Train: ${files[1]!.feed!.agencyName} ${values['any-route'] ? 'any route' : routeLabel(feed.routes.get(rail.routeId)!)}, ${name(rail.fromStopId)} to ${name(rail.toStopId)}`,
+)
 console.log(`Date ${date}, walk ${settings.walkMinutes} min, margin ${settings.marginMinutes} min, timezone ${feed.timezone}`)
 const busRange = serviceRange(feed, [bus.routeId])
 const railRange = serviceRange(feed, [rail.routeId])
@@ -100,6 +110,13 @@ if (p.target) {
     const spare = wholeMinutes(p.target.board - c.ready)
     const mark = c.bus.key === p.recommended?.bus.key ? '  <- take this one' : c.bus.key === p.obvious?.bus.key ? '  <- fine on paper' : ''
     console.log(`  bus ${t(c.bus.board).padStart(8)}  reaches ${t(c.bus.alight).padStart(8)}  on the platform ${t(c.ready).padStart(8)}  ${spare} min before the ${t(p.target.board)}${mark}`)
+  }
+}
+if (values['any-route']) {
+  console.log('\nTrains from 7:00 to 9:00 am:')
+  for (const tr of p.trains) {
+    const s = localParts(tr.board, feed.timezone).seconds
+    if (s >= 7 * 3600 && s <= 9 * 3600) console.log(`  ${t(tr.board).padStart(8)}  ${routeLabel(feed.routes.get(tr.routeId)!)}, reaches ${name(rail.toStopId)} at ${t(tr.alight)}`)
   }
 }
 if (p.untimed) console.log(`\n${p.untimed} trips have no time at one of these stops and are left out.`)

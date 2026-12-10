@@ -11,12 +11,19 @@ export interface Leg {
   fromStopId: string
   /** Where the rider gets off. */
   toStopId: string
+  /**
+   * Further routes the rider will also take between the same two stops. Caltrain publishes its Local, Limited and
+   * Express trains as separate routes; a rider going from one station to another can take any of them.
+   */
+  otherRouteIds?: string[]
 }
 
 export interface Ride {
   /** Unique within a plan: trip id and service date. */
   key: string
   tripId: string
+  /** The route the trip runs on, which may be one of the leg's other routes. */
+  routeId: string
   serviceDate: IsoDate
   headsign: string
   board: number
@@ -57,8 +64,9 @@ export interface Plan {
 export function ridesOn(feed: Feed, leg: Leg, date: IsoDate): { rides: Ride[]; untimed: number } {
   const rides: Ride[] = []
   let untimed = 0
+  const routes = new Set([leg.routeId, ...(leg.otherRouteIds ?? [])])
   for (const trip of feed.trips.values()) {
-    if (trip.routeId !== leg.routeId || !serviceRuns(feed, trip.serviceId, date)) continue
+    if (!routes.has(trip.routeId) || !serviceRuns(feed, trip.serviceId, date)) continue
     const list = feed.stopTimes.get(trip.id)
     if (!list) continue
     const i = list.findIndex((st) => st.stopId === leg.fromStopId && st.pickupType !== 1)
@@ -74,6 +82,7 @@ export function ridesOn(feed: Feed, leg: Leg, date: IsoDate): { rides: Ride[]; u
     rides.push({
       key: `${trip.id}@${date}`,
       tripId: trip.id,
+      routeId: trip.routeId,
       serviceDate: date,
       headsign: trip.headsign,
       board: gtfsInstant(date, board, feed.timezone),

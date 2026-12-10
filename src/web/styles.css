@@ -1185,6 +1185,23 @@ td {
   font-weight: 600;
 }
 
+.check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
 .unsupported summary {
   cursor: pointer;
   font-weight: 500;

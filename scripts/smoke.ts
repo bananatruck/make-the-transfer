@@ -88,6 +88,12 @@ async function scenario(page: Page, base: string, width: number): Promise<void> 
       (await page.locator('#rail-route option').allInnerTexts()).join('|') === 'T Harbour Tram',
     `${width}px: each route picker offers only its own zip's routes`,
   )
+  check(await page.locator('#rail-any').isChecked(), `${width}px: the train may take any of its zip's routes between the two stops`)
+  await page.locator('#gtfs').focus()
+  await page.keyboard.press('Tab')
+  check((await page.evaluate(() => document.activeElement?.id)) === 'gtfs-rail', `${width}px: Tab moves from the first zip button to the second`)
+  const ring = await page.locator('label[for="gtfs-rail"]').evaluate((el) => getComputedStyle(el).outlineStyle)
+  check(ring === 'solid', `${width}px: keyboard focus on "Add the train agency's zip" is visible (${ring})`)
   await page.locator('#bus-to').selectOption({ label: 'Gullwing Exchange bus stand' })
   await page.locator('#day').fill('2026-12-07')
   check((await answer(page)).includes('Take the 8:00 am bus, not the 8:15 am.'), `${width}px: two zips give the same recommendation as one`)

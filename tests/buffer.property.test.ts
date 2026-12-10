@@ -6,7 +6,7 @@ import { connect, firstTrainAfter, type Ride, type Settings } from '../src/core/
 const T0 = 1_796_000_000 // an arbitrary instant; only differences matter
 
 function ride(kind: string, k: number, board: number, alight: number): Ride {
-  return { key: `${kind}${k}@d`, tripId: `${kind}${k}`, serviceDate: '2026-12-07', headsign: '', board, alight }
+  return { key: `${kind}${k}@d`, tripId: `${kind}${k}`, routeId: kind, serviceDate: '2026-12-07', headsign: '', board, alight }
 }
 
 // Buses: arrival times at the station within a six-hour window, any order, duplicates allowed.

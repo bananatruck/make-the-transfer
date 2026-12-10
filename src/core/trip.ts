@@ -32,7 +32,8 @@ export function tripEvent(
   if (!c || !train) return null
   const t = (epoch: number) => formatInstant(epoch, feed.timezone, req.date)
   const bus = busName(feed, req.bus.routeId)
-  const line = trainName(feed, req.rail.routeId)
+  // The train's own route: with other routes allowed, the target may be a Limited when the leg names the Local.
+  const line = trainName(feed, train.routeId)
   const description = [
     `${bus} leaves ${stopName(feed, req.bus.fromStopId)} at ${t(c.bus.board)} and reaches ${stopName(feed, req.bus.toStopId)} at ${t(c.bus.alight)}.`,
     `Walk ${minutes(req.settings.walkMinutes)} to the platform: ${minutes(wholeMinutes(train.board - c.ready))} on the platform at ${stopName(feed, req.rail.fromStopId)} before the ${t(train.board)} train.`,
