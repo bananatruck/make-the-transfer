@@ -1,10 +1,10 @@
 // What the rider has chosen, and the plan that follows from it.
 
 import { useMemo, useState } from 'react'
-import { feedPrefix, firstDate, mergeFeeds, parseFeed, routeEnds, serviceRuns, type Feed, type Route } from '../core/gtfs.ts'
+import { feedPrefix, firstDate, mergeFeeds, parseFeed, routeEnds, serviceRange, serviceRuns, type Feed, type Route } from '../core/gtfs.ts'
 import { plan, type Leg, type Plan } from '../core/plan.ts'
 import { defaultTargetFor } from '../core/session.ts'
-import { isIsoDate, localParts, type IsoDate } from '../core/time.ts'
+import { addDays, daysBetween, isIsoDate, localParts, weekday, type IsoDate } from '../core/time.ts'
 import { SAMPLE_LEGS, SAMPLE_TARGET_SECONDS, sampleFeedFiles } from '../sample/sampleFeed.ts'
 
 /** One imported GTFS zip. */
@@ -59,10 +59,25 @@ function hasBus(feed: Feed, leg: Leg, date: IsoDate): boolean {
   return false
 }
 
-/** Today in the feed's timezone, or the first later day the bus runs. */
+/**
+ * Today in the feed's timezone, or the first later day the bus runs. A timetable that has already ended opens on its
+ * last weekday with a bus (or its last day with one), so it shows something true instead of an empty day.
+ */
 export function defaultDate(feed: Feed, bus: Leg, now: Date = new Date()): IsoDate {
   const today = localParts(Math.floor(now.getTime() / 1000), feed.timezone).date
-  return firstDate(today, (d) => hasBus(feed, bus, d), 60) ?? today
+  const runs = (d: IsoDate) => hasBus(feed, bus, d)
+  const soon = firstDate(today, runs, 60)
+  if (soon) return soon
+  const range = serviceRange(feed, [bus.routeId])
+  if (!range) return today
+  if (range.first > today) return firstDate(range.first, runs, 60) ?? today
+  const span = daysBetween(range.first, range.last) + 1
+  const back = (test: (d: IsoDate) => boolean) => {
+    for (let k = 0; k < span; k++) if (test(addDays(range.last, -k))) return addDays(range.last, -k)
+    return null
+  }
+  const isWeekday = (d: IsoDate) => weekday(d) >= 1 && weekday(d) <= 5
+  return back((d) => isWeekday(d) && runs(d)) ?? back(runs) ?? today
 }
 
 export function sampleChoice(date?: IsoDate): Choice {

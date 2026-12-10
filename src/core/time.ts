@@ -64,6 +64,14 @@ export function weekday(date: IsoDate): number {
   return new Date(dateToUtcMs(date)).getUTCDay()
 }
 
+const dateFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+
+/** A calendar date for people: "Sat, Nov 14, 2026". */
+export function formatIsoDate(date: IsoDate): string {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number]
+  return dateFormat.format(new Date(Date.UTC(y, m - 1, d)))
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>()
 
 function formatterFor(timeZone: string): Intl.DateTimeFormat {

@@ -1,7 +1,7 @@
 // Small pieces shared by the hero demo and the full planner.
 
 import { explain } from '../core/explain.ts'
-import type { Feed } from '../core/gtfs.ts'
+import { serviceRange, type Feed } from '../core/gtfs.ts'
 import type { Plan } from '../core/plan.ts'
 import { formatClock, localParts } from '../core/time.ts'
 import { busName, trainName } from '../core/trip.ts'
@@ -42,7 +42,15 @@ export function stopName(feed: Feed, id: string): string {
 
 /** The sentence, the flap board with the bus to take, and the timeline. */
 export function Answer({ feed, plan, choice, live = true }: { feed: Feed; plan: Plan; choice: Choice; live?: boolean }) {
-  const e = explain(plan, feed.timezone, choice.date, choice.marginMinutes)
+  // The timetables' date ranges matter only when the day has no bus or no train, so they are worked out only then.
+  const empty = plan.connections.length === 0 || !plan.target
+  const e = explain(
+    plan,
+    feed.timezone,
+    choice.date,
+    choice.marginMinutes,
+    empty ? { bus: serviceRange(feed, [choice.bus.routeId]), rail: serviceRange(feed, [choice.rail.routeId]) } : {},
+  )
   const rec = plan.recommended
   const clock = rec ? formatClock(localParts(rec.bus.board, feed.timezone).seconds) : null
   const [hm, ampm] = clock ? clock.split(' ') : ['', '']

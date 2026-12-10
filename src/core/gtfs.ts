@@ -2,7 +2,7 @@
 // Anything the app cannot use correctly is refused (FeedError) or left out with a note; nothing is guessed.
 
 import { csvObjects } from './csv.ts'
-import { addDays, isValidTimeZone, parseGtfsDate, parseGtfsTime, weekday, type IsoDate } from './time.ts'
+import { addDays, daysBetween, isValidTimeZone, parseGtfsDate, parseGtfsTime, weekday, type IsoDate } from './time.ts'
 import { readZip } from './zip.ts'
 
 export class FeedError extends Error {
@@ -265,6 +265,40 @@ export function serviceRuns(feed: Feed, serviceId: string, date: IsoDate): boole
   if (exception === 2) return false
   const c = feed.calendars.get(serviceId)
   return !!c && date >= c.start && date <= c.end && c.days[weekday(date)] === true
+}
+
+export interface DateRange {
+  first: IsoDate
+  last: IsoDate
+}
+
+/**
+ * The first and last day on which a trip of the given routes (every route when none are given) runs, after
+ * calendar_dates.txt has added and removed days; null when none ever runs.
+ */
+export function serviceRange(feed: Feed, routeIds?: Iterable<string>): DateRange | null {
+  const routes = routeIds ? new Set(routeIds) : null
+  const services = new Set<string>()
+  for (const t of feed.trips.values()) if ((!routes || routes.has(t.routeId)) && feed.stopTimes.has(t.id)) services.add(t.serviceId)
+  let lo: IsoDate | null = null
+  let hi: IsoDate | null = null
+  const widen = (a: IsoDate, b: IsoDate) => {
+    if (lo === null || a < lo) lo = a
+    if (hi === null || b > hi) hi = b
+  }
+  for (const id of services) {
+    const c = feed.calendars.get(id)
+    if (c) widen(c.start, c.end)
+    for (const [date, type] of feed.exceptions.get(id) ?? []) if (type === 1) widen(date, date)
+  }
+  if (lo === null || hi === null) return null
+  const runs = (d: IsoDate) => [...services].some((id) => serviceRuns(feed, id, d))
+  const span = daysBetween(lo, hi) + 1
+  const first = firstDate(lo, runs, span)
+  if (first === null) return null
+  let last: IsoDate = hi
+  while (last > first && !runs(last)) last = addDays(last, -1)
+  return { first, last }
 }
 
 /** The first date on or after `from`, within `limit` days, for which `test` holds. */

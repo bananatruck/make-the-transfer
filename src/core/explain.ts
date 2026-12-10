@@ -1,7 +1,8 @@
 // The sentence the app shows above the timeline: which bus to take and why.
 
+import type { DateRange } from './gtfs.ts'
 import type { Plan } from './plan.ts'
-import { formatInstant, wholeMinutes, type IsoDate } from './time.ts'
+import { formatInstant, formatIsoDate, wholeMinutes, type IsoDate } from './time.ts'
 
 export interface Explanation {
   headline: string
@@ -12,14 +13,32 @@ export function minutes(n: number): string {
   return `${n} ${n === 1 ? 'minute' : 'minutes'}`
 }
 
-export function explain(p: Plan, timezone: string, date: IsoDate, marginMinutes: number): Explanation {
+/** When the bus route's and the train route's trips run, for saying why a day has none. */
+export interface Coverage {
+  bus?: DateRange | null
+  rail?: DateRange | null
+}
+
+/** Why no bus (or train) runs: the day is outside the timetable, or the timetable has none that day. */
+function noService(what: 'bus' | 'train', whose: string, date: IsoDate, range: DateRange | null | undefined): Explanation {
+  const covers = range ? `${whose} covers ${formatIsoDate(range.first)} to ${formatIsoDate(range.last)}.` : ''
+  if (range && (date < range.first || date > range.last)) {
+    const after = date > range.last
+    return {
+      headline: covers,
+      detail:
+        `No ${what} runs on ${formatIsoDate(date)}, which is ${after ? 'after it ends' : 'before it starts'}. Pick a day in that range` +
+        (after ? ', or get a newer timetable from the agency.' : '.'),
+    }
+  }
+  const headline = what === 'bus' ? 'No bus runs on this day.' : 'No train to connect to on this day.'
+  return { headline, detail: covers ? `Pick another day. ${covers}` : 'Pick another day.' }
+}
+
+export function explain(p: Plan, timezone: string, date: IsoDate, marginMinutes: number, coverage: Coverage = {}): Explanation {
   const t = (epoch: number) => formatInstant(epoch, timezone, date)
-  if (p.connections.length === 0) {
-    return { headline: 'No bus runs on this day.', detail: 'Pick another day.' }
-  }
-  if (!p.target) {
-    return { headline: 'No train to connect to on this day.', detail: 'Pick another day.' }
-  }
+  if (p.connections.length === 0) return noService('bus', 'This timetable', date, coverage.bus)
+  if (!p.target) return noService('train', 'The train timetable', date, coverage.rail)
   const train = `${t(p.target.board)} train`
   // A compound adjective: "your 5-minute margin", not "your 5 minutes margin".
   const margin = `${marginMinutes}-minute`
