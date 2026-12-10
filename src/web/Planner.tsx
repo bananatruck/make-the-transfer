@@ -1,14 +1,14 @@
 // The full tool: the rider's choices, the answer, every bus with its train, the calendar file and the import.
 
 import { useMemo, useRef, useState } from 'react'
-import { FeedError, loadGtfsZip, routeEnds, routeLabel, routeStops, stopsAfter, type Feed } from '../core/gtfs.ts'
+import { FeedError, loadGtfsZip, routeEnds, routeLabel, routeStops, stopsAfter, type Feed, type Route } from '../core/gtfs.ts'
 import { buildIcs } from '../core/ics.ts'
 import type { Leg } from '../core/plan.ts'
 import { formatInstant, isIsoDate, localParts, wholeMinutes } from '../core/time.ts'
 import { tripEvent } from '../core/trip.ts'
 import { ZipError } from '../core/zip.ts'
 import { SAMPLE_LABEL } from '../sample/sampleFeed.ts'
-import { SAMPLE_SOURCE, guessChoice, planFor, sampleChoice, tripRequest, type Choice, type Source } from './model.ts'
+import { SAMPLE_SOURCE, guessChoice, importedSource, legRoutes, planFor, sampleChoice, tripRequest, type Choice, type Source } from './model.ts'
 import { Answer, Stepper, stopName } from './parts.tsx'
 import { verdict } from './Timeline.tsx'
 
@@ -47,7 +47,9 @@ export function Planner({ initialDate }: { initialDate?: string }) {
           </p>
         ) : (
           <p>
-            <strong>Your timetable:</strong> {source.fileName} ({feed.agencyName || 'no agency name'}), read on this device. Times are as scheduled, not live.
+            <strong>{source.files.length > 1 ? 'Your timetables:' : 'Your timetable:'}</strong>{' '}
+            {source.files.map((f) => `${f.fileName} (${f.feed.agencyName || 'no agency name'})`).join(' and ')}, read on this device. Times are as
+            scheduled, not live.
           </p>
         )}
       </div>
@@ -146,7 +148,7 @@ export function Planner({ initialDate }: { initialDate?: string }) {
         choice={choice}
         onLoaded={(s) => {
           setSource(s)
-          setChoice(s.sample ? sampleChoice(initialDate) : guessChoice(s.feed))
+          setChoice(s.sample ? sampleChoice(initialDate) : guessChoice(s))
           setShowAll(false)
         }}
         onLegs={(bus, rail) => update({ bus, rail, targetKey: null })}
@@ -159,20 +161,29 @@ function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Sour
   const { source, choice, onLoaded, onLegs } = props
   const [status, setStatus] = useState<{ kind: 'idle' | 'busy' | 'error' | 'done'; text: string; problems?: string[] }>({ kind: 'idle', text: '' })
   const input = useRef<HTMLInputElement>(null)
+  const railInput = useRef<HTMLInputElement>(null)
 
-  const onFile = async (file: File | undefined) => {
+  /** `rail` adds the train agency's zip to the bus agency's one already read. */
+  const onFile = async (file: File | undefined, rail: boolean) => {
     if (!file) return
     setStatus({ kind: 'busy', text: `Reading ${file.name} on this device...` })
     try {
       const feed = await loadGtfsZip(new Uint8Array(await file.arrayBuffer()))
-      onLoaded({ feed, sample: false, fileName: file.name })
-      setStatus({ kind: 'done', text: `Read ${file.name}: ${feed.routes.size} routes, ${feed.trips.size} trips. Pick your bus and train below.` })
+      const read = `${feed.routes.size} routes, ${feed.trips.size} trips`
+      if (rail) {
+        const bus = source.files[0]!
+        onLoaded(importedSource([bus, { fileName: file.name, feed }]))
+        setStatus({ kind: 'done', text: `Added ${file.name}: ${read}. Your bus comes from ${bus.fileName} and your train from ${file.name}.` })
+      } else {
+        onLoaded(importedSource([{ fileName: file.name, feed }]))
+        setStatus({ kind: 'done', text: `Read ${file.name}: ${read}. Pick your bus and train below, or add the train agency's zip if another agency runs your train.` })
+      }
     } catch (err) {
       if (err instanceof FeedError) setStatus({ kind: 'error', text: `${file.name} cannot be used:`, problems: err.problems })
       else if (err instanceof ZipError) setStatus({ kind: 'error', text: `${file.name} cannot be opened:`, problems: [err.message] })
       else setStatus({ kind: 'error', text: `${file.name} could not be read.`, problems: [String(err)] })
     } finally {
-      if (input.current) input.current.value = ''
+      for (const el of [input.current, railInput.current]) if (el) el.value = ''
     }
   }
 
@@ -184,11 +195,29 @@ function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Sour
         Choose a GTFS schedule zip, the file transit agencies publish for trip planners. It is unpacked and read in this browser tab; nothing is uploaded.
         Try <a href="./sample-gtfs.zip" download>the sample as a GTFS zip</a> to see how it works.
       </p>
+      <p>
+        If two agencies run your bus and your train, such as SamTrans and Caltrain, choose the bus agency's zip first, then add the train agency's.
+      </p>
       <div className="import-row">
-        <input ref={input} id="gtfs" type="file" accept=".zip,application/zip" className="visually-hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
+        <input ref={input} id="gtfs" type="file" accept=".zip,application/zip" className="visually-hidden" onChange={(e) => void onFile(e.target.files?.[0], false)} />
         <label htmlFor="gtfs" className="button button-ink">
           Choose a GTFS zip
         </label>
+        {!source.sample && (
+          <>
+            <input
+              ref={railInput}
+              id="gtfs-rail"
+              type="file"
+              accept=".zip,application/zip"
+              className="visually-hidden"
+              onChange={(e) => void onFile(e.target.files?.[0], true)}
+            />
+            <label htmlFor="gtfs-rail" className="button button-ink">
+              {source.files.length > 1 ? "Replace the train agency's zip" : "Add the train agency's zip"}
+            </label>
+          </>
+        )}
         {!source.sample && (
           <button type="button" className="button button-quiet" onClick={() => { onLoaded(SAMPLE_SOURCE); setStatus({ kind: 'idle', text: '' }) }}>
             Back to the sample
@@ -209,7 +238,7 @@ function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Sour
         <>
           {feed.notes.length > 0 && (
             <div className="feed-notes">
-              <p>What this app left out of your feed:</p>
+              <p>What this app left out of your {source.files.length > 1 ? 'feeds' : 'feed'}:</p>
               <ul>
                 {feed.notes.map((n) => (
                   <li key={n}>{n}</li>
@@ -218,8 +247,8 @@ function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Sour
             </div>
           )}
           <div className="legs">
-            <LegPicker title="Your bus" feed={feed} leg={choice.bus} onChange={(bus) => onLegs(bus, choice.rail)} idPrefix="bus" />
-            <LegPicker title="Your train" feed={feed} leg={choice.rail} onChange={(rail) => onLegs(choice.bus, rail)} idPrefix="rail" />
+            <LegPicker title="Your bus" feed={feed} routes={legRoutes(source, 'bus')} leg={choice.bus} onChange={(bus) => onLegs(bus, choice.rail)} idPrefix="bus" />
+            <LegPicker title="Your train" feed={feed} routes={legRoutes(source, 'rail')} leg={choice.rail} onChange={(rail) => onLegs(choice.bus, rail)} idPrefix="rail" />
           </div>
         </>
       )}
@@ -231,14 +260,15 @@ function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Sour
           <li>A trip with no time at your stop is left out rather than interpolated.</li>
           <li>GTFS-Realtime delays, GTFS-Flex zones, fares and station pathways are not read.</li>
           <li>Zip64 archives, encrypted zips and feeds over 150 MB unpacked are refused.</li>
-          <li>A feed with two agency timezones is refused, as GTFS requires one.</li>
+          <li>A feed with two agency timezones is refused, as GTFS requires one; so are a bus zip and a train zip in different timezones.</li>
         </ul>
       </details>
     </section>
   )
 }
 
-function LegPicker({ title, feed, leg, onChange, idPrefix }: { title: string; feed: Feed; leg: Leg; onChange: (l: Leg) => void; idPrefix: string }) {
+function LegPicker(props: { title: string; feed: Feed; routes: Route[]; leg: Leg; onChange: (l: Leg) => void; idPrefix: string }) {
+  const { title, feed, routes, leg, onChange, idPrefix } = props
   const stops = routeStops(feed, leg.routeId)
   // Only stops a trip reaches after the boarding stop, so the two stops never face opposite directions.
   const after = stopsAfter(feed, leg.routeId, leg.fromStopId)
@@ -255,7 +285,7 @@ function LegPicker({ title, feed, leg, onChange, idPrefix }: { title: string; fe
             onChange({ routeId: e.target.value, ...routeEnds(feed, e.target.value) })
           }}
         >
-          {[...feed.routes.values()].map((r) => (
+          {routes.map((r) => (
             <option key={r.id} value={r.id}>
               {routeLabel(r)}
             </option>

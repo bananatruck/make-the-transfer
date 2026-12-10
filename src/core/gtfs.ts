@@ -213,6 +213,51 @@ export function parseFeed(files: Map<string, string>): Feed {
   }
 }
 
+/** The prefix `mergeFeeds` puts on every ID from the feed at `index`. */
+export function feedPrefix(index: number): string {
+  return `${index + 1}:`
+}
+
+/**
+ * One feed from several agencies' feeds, such as a bus agency's and a train agency's. Agencies number their routes,
+ * stops, trips and services independently, so every ID gets its feed's prefix ("1:", "2:") and none can collide.
+ * Feeds in different timezones are refused: the plan compares clock times, and converting between zones is not done.
+ */
+export function mergeFeeds(feeds: Feed[]): Feed {
+  if (feeds.length === 1) return feeds[0]!
+  const first = feeds[0]!
+  const name = (f: Feed) => f.agencyName || 'An agency'
+  for (const f of feeds.slice(1)) {
+    if (f.timezone !== first.timezone) {
+      throw new FeedError([
+        `${name(first)} keeps time in ${first.timezone} and ${name(f)} in ${f.timezone}. This app plans in one timezone and will not convert between them.`,
+      ])
+    }
+  }
+  const merged: Feed = {
+    agencyName: feeds.map((f) => f.agencyName).filter(Boolean).join(', '),
+    timezone: first.timezone,
+    routes: new Map(),
+    stops: new Map(),
+    trips: new Map(),
+    stopTimes: new Map(),
+    calendars: new Map(),
+    exceptions: new Map(),
+    notes: [],
+  }
+  feeds.forEach((f, index) => {
+    const p = feedPrefix(index)
+    for (const r of f.routes.values()) merged.routes.set(p + r.id, { ...r, id: p + r.id })
+    for (const s of f.stops.values()) merged.stops.set(p + s.id, { ...s, id: p + s.id })
+    for (const t of f.trips.values()) merged.trips.set(p + t.id, { ...t, id: p + t.id, routeId: p + t.routeId, serviceId: p + t.serviceId })
+    for (const [tripId, list] of f.stopTimes) merged.stopTimes.set(p + tripId, list.map((st) => ({ ...st, stopId: p + st.stopId })))
+    for (const [serviceId, c] of f.calendars) merged.calendars.set(p + serviceId, c)
+    for (const [serviceId, m] of f.exceptions) merged.exceptions.set(p + serviceId, m)
+    for (const n of f.notes) merged.notes.push(`${name(f)}: ${n}`)
+  })
+  return merged
+}
+
 /** Does a service run on a date, after calendar_dates.txt has added or removed it. */
 export function serviceRuns(feed: Feed, serviceId: string, date: IsoDate): boolean {
   const exception = feed.exceptions.get(serviceId)?.get(date)

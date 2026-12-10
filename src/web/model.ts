@@ -1,21 +1,41 @@
 // What the rider has chosen, and the plan that follows from it.
 
 import { useMemo, useState } from 'react'
-import { firstDate, parseFeed, routeEnds, serviceRuns, type Feed } from '../core/gtfs.ts'
+import { feedPrefix, firstDate, mergeFeeds, parseFeed, routeEnds, serviceRuns, type Feed, type Route } from '../core/gtfs.ts'
 import { plan, type Leg, type Plan } from '../core/plan.ts'
 import { defaultTargetFor } from '../core/session.ts'
 import { isIsoDate, localParts, type IsoDate } from '../core/time.ts'
 import { SAMPLE_LEGS, SAMPLE_TARGET_SECONDS, sampleFeedFiles } from '../sample/sampleFeed.ts'
 
+/** One imported GTFS zip. */
+export interface FeedFile {
+  fileName: string
+  feed: Feed
+}
+
 export interface Source {
+  /** The feed plans are made from: the sample, one imported zip, or a bus agency's and a train agency's zips merged. */
   feed: Feed
   sample: boolean
-  /** File name of an imported feed. */
-  fileName?: string
+  /** The imported zips, the bus agency's first; empty for the sample. */
+  files: FeedFile[]
 }
 
 export const SAMPLE_FEED = parseFeed(sampleFeedFiles())
-export const SAMPLE_SOURCE: Source = { feed: SAMPLE_FEED, sample: true }
+export const SAMPLE_SOURCE: Source = { feed: SAMPLE_FEED, sample: true, files: [] }
+
+/** A source from one zip, or from a bus zip and a train zip; throws FeedError when the two cannot be merged. */
+export function importedSource(files: FeedFile[]): Source {
+  return { feed: mergeFeeds(files.map((f) => f.feed)), sample: false, files }
+}
+
+/** The routes a leg may use: with two zips, the bus comes from the first and the train from the second. */
+export function legRoutes(source: Source, leg: 'bus' | 'rail'): Route[] {
+  const all = [...source.feed.routes.values()]
+  if (source.files.length < 2) return all
+  const prefix = feedPrefix(leg === 'bus' ? 0 : 1)
+  return all.filter((r) => r.id.startsWith(prefix))
+}
 
 export interface Choice {
   bus: Leg
@@ -57,10 +77,12 @@ export function sampleChoice(date?: IsoDate): Choice {
 }
 
 /** A first guess at the legs of an imported feed: a bus route and a rail route, each end to end of its longest trip. */
-export function guessChoice(feed: Feed): Choice {
-  const routes = [...feed.routes.values()]
-  const bus = routes.find((r) => r.type === 3 || (r.type >= 700 && r.type < 800)) ?? routes[0]!
-  const rail = routes.find((r) => r.id !== bus.id && [0, 1, 2, 12].includes(r.type)) ?? routes.find((r) => r.id !== bus.id) ?? bus
+export function guessChoice(source: Source): Choice {
+  const { feed } = source
+  const busRoutes = legRoutes(source, 'bus')
+  const railRoutes = legRoutes(source, 'rail')
+  const bus = busRoutes.find((r) => r.type === 3 || (r.type >= 700 && r.type < 800)) ?? busRoutes[0]!
+  const rail = railRoutes.find((r) => r.id !== bus.id && [0, 1, 2, 12].includes(r.type)) ?? railRoutes.find((r) => r.id !== bus.id) ?? bus
   const leg = (routeId: string): Leg => ({ routeId, ...routeEnds(feed, routeId) })
   const busLeg = leg(bus.id)
   return {
