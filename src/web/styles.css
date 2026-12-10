@@ -1146,7 +1146,8 @@ td {
   flex-wrap: wrap;
 }
 
-#gtfs:focus-visible + label {
+#gtfs:focus-visible + label,
+#gtfs-rail:focus-visible + label {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
