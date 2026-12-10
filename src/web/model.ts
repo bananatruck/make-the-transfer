@@ -1,7 +1,7 @@
 // What the rider has chosen, and the plan that follows from it.
 
 import { useMemo, useState } from 'react'
-import { firstDate, parseFeed, routeStops, serviceRuns, type Feed } from '../core/gtfs.ts'
+import { firstDate, parseFeed, routeEnds, serviceRuns, type Feed } from '../core/gtfs.ts'
 import { plan, type Leg, type Plan } from '../core/plan.ts'
 import { defaultTargetFor } from '../core/session.ts'
 import { isIsoDate, localParts, type IsoDate } from '../core/time.ts'
@@ -56,15 +56,12 @@ export function sampleChoice(date?: IsoDate): Choice {
   }
 }
 
-/** A first guess at the legs of an imported feed: a bus route and a rail route, first stop to last. */
+/** A first guess at the legs of an imported feed: a bus route and a rail route, each end to end of its longest trip. */
 export function guessChoice(feed: Feed): Choice {
   const routes = [...feed.routes.values()]
   const bus = routes.find((r) => r.type === 3 || (r.type >= 700 && r.type < 800)) ?? routes[0]!
   const rail = routes.find((r) => r.id !== bus.id && [0, 1, 2, 12].includes(r.type)) ?? routes.find((r) => r.id !== bus.id) ?? bus
-  const leg = (routeId: string): Leg => {
-    const stops = routeStops(feed, routeId)
-    return { routeId, fromStopId: stops[0]?.id ?? '', toStopId: stops.at(-1)?.id ?? '' }
-  }
+  const leg = (routeId: string): Leg => ({ routeId, ...routeEnds(feed, routeId) })
   const busLeg = leg(bus.id)
   return {
     bus: busLeg,

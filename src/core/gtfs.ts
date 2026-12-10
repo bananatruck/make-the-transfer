@@ -236,22 +236,66 @@ export function routeLabel(r: Route): string {
   return r.shortName || r.longName || r.id
 }
 
-/** A route's stops in travel order, taken from its trip with the most stops. */
+/**
+ * Every stop a route serves, in travel order. The trip with the most stops sets the order; each other trip's stops
+ * are slotted in after the stop it reaches them from. A trip sharing no stop with those already listed (the other
+ * direction, where a station has one stop per platform) is added after them in its own order.
+ */
 export function routeStops(feed: Feed, routeId: string): Stop[] {
+  const lists: { id: string; stops: string[] }[] = []
+  for (const t of feed.trips.values()) {
+    if (t.routeId !== routeId) continue
+    const list = feed.stopTimes.get(t.id)
+    if (list?.length) lists.push({ id: t.id, stops: list.map((st) => st.stopId) })
+  }
+  lists.sort((a, b) => b.stops.length - a.stops.length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const order: string[] = []
+  const seen = new Set<string>()
+  for (const { stops } of lists) {
+    if (stops.every((id) => seen.has(id))) continue
+    // Where the next new stop goes: after the last known stop this trip passed, or before the first known stop it
+    // reaches later, or at the end when it shares none.
+    let at = -1
+    for (let k = 0; k < stops.length; k++) {
+      const id = stops[k]!
+      if (seen.has(id)) {
+        at = order.indexOf(id) + 1
+        continue
+      }
+      if (at < 0) {
+        const next = stops.slice(k + 1).find((s) => seen.has(s))
+        at = next === undefined ? order.length : order.indexOf(next)
+      }
+      order.splice(at, 0, id)
+      seen.add(id)
+      at++
+    }
+  }
+  return order.map((id) => feed.stops.get(id) ?? { id, name: id })
+}
+
+/** The stops some trip of the route reaches after boarding at `fromStopId`, where it lets riders off. */
+export function stopsAfter(feed: Feed, routeId: string, fromStopId: string): Set<string> {
+  const out = new Set<string>()
+  for (const t of feed.trips.values()) {
+    if (t.routeId !== routeId) continue
+    const list = feed.stopTimes.get(t.id) ?? []
+    const i = list.findIndex((st) => st.stopId === fromStopId && st.pickupType !== 1)
+    if (i < 0) continue
+    for (let k = i + 1; k < list.length; k++) if (list[k]!.dropOffType !== 1) out.add(list[k]!.stopId)
+  }
+  return out
+}
+
+/** The first and last stop of the route's trip with the most stops: a leg that always runs one way. */
+export function routeEnds(feed: Feed, routeId: string): { fromStopId: string; toStopId: string } {
   let best: StopTime[] = []
   for (const t of feed.trips.values()) {
     if (t.routeId !== routeId) continue
     const list = feed.stopTimes.get(t.id) ?? []
     if (list.length > best.length) best = list
   }
-  const seen = new Set<string>()
-  const out: Stop[] = []
-  for (const st of best) {
-    if (seen.has(st.stopId)) continue
-    seen.add(st.stopId)
-    out.push(feed.stops.get(st.stopId) ?? { id: st.stopId, name: st.stopId })
-  }
-  return out
+  return { fromStopId: best[0]?.stopId ?? '', toStopId: best.at(-1)?.stopId ?? '' }
 }
 
 const decoder = new TextDecoder()

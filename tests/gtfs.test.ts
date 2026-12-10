@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parseCsv } from '../src/core/csv.ts'
-import { FeedError, loadGtfsZip, parseFeed, routeStops, serviceRuns } from '../src/core/gtfs.ts'
+import { FeedError, loadGtfsZip, parseFeed, routeEnds, routeStops, serviceRuns, stopsAfter } from '../src/core/gtfs.ts'
 import { plan } from '../src/core/plan.ts'
 import { localParts } from '../src/core/time.ts'
 import { ZipError, crc32, readZip } from '../src/core/zip.ts'
@@ -135,6 +135,25 @@ describe('the synthetic test feed', () => {
   it('lists the route stops in travel order', () => {
     const feed = parseFeed(fixtureFiles())
     expect(routeStops(feed, 'BUS1').map((s) => s.id)).toEqual(['A', 'X', 'Q'])
+  })
+
+  it('lists the stops of both directions when each direction has its own stop IDs', () => {
+    // Like Caltrain, where every station has a northbound and a southbound platform stop.
+    const f = fixtureFiles()
+    f.set('routes.txt', `${f.get('routes.txt')}RAIL,GT,R,Two Platform Rail,2\n`)
+    f.set('stops.txt', `${f.get('stops.txt')}CN,Cove North\nDN,Dock North\nEN,End North\nES,End South\nDS,Dock South\nCS,Cove South\n`)
+    f.set('trips.txt', `${f.get('trips.txt')}RAIL,S1,rn,End\nRAIL,S1,rs1,Dock\nRAIL,S1,rs2,Cove\n`)
+    f.set(
+      'stop_times.txt',
+      `${f.get('stop_times.txt')}rn,07:00:00,07:00:00,CN,1,,\nrn,07:10:00,07:10:00,DN,2,,\nrn,07:20:00,07:20:00,EN,3,,\n` +
+        `rs1,07:00:00,07:00:00,ES,1,,\nrs1,07:10:00,07:10:00,DS,2,,\nrs2,07:30:00,07:30:00,DS,1,,\nrs2,07:40:00,07:40:00,CS,2,,\n`,
+    )
+    const feed = parseFeed(f)
+    expect(routeStops(feed, 'RAIL').map((s) => s.id)).toEqual(['CN', 'DN', 'EN', 'ES', 'DS', 'CS'])
+    // The default leg runs one way, and from a stop the rider can only get off further along that way.
+    expect(routeEnds(feed, 'RAIL')).toEqual({ fromStopId: 'CN', toStopId: 'EN' })
+    expect([...stopsAfter(feed, 'RAIL', 'DS')]).toEqual(['CS'])
+    expect([...stopsAfter(feed, 'RAIL', 'CN')].sort()).toEqual(['DN', 'EN'])
   })
 
   it('reads a feed zipped inside one folder and notes it', async () => {

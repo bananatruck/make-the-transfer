@@ -1,7 +1,7 @@
 // The full tool: the rider's choices, the answer, every bus with its train, the calendar file and the import.
 
 import { useMemo, useRef, useState } from 'react'
-import { FeedError, loadGtfsZip, routeLabel, routeStops, type Feed } from '../core/gtfs.ts'
+import { FeedError, loadGtfsZip, routeEnds, routeLabel, routeStops, stopsAfter, type Feed } from '../core/gtfs.ts'
 import { buildIcs } from '../core/ics.ts'
 import type { Leg } from '../core/plan.ts'
 import { formatInstant, isIsoDate, localParts, wholeMinutes } from '../core/time.ts'
@@ -240,6 +240,9 @@ function ImportPanel(props: { source: Source; choice: Choice; onLoaded: (s: Sour
 
 function LegPicker({ title, feed, leg, onChange, idPrefix }: { title: string; feed: Feed; leg: Leg; onChange: (l: Leg) => void; idPrefix: string }) {
   const stops = routeStops(feed, leg.routeId)
+  // Only stops a trip reaches after the boarding stop, so the two stops never face opposite directions.
+  const after = stopsAfter(feed, leg.routeId, leg.fromStopId)
+  const ahead = stops.filter((s) => after.has(s.id))
   return (
     <fieldset className="leg">
       <legend>{title}</legend>
@@ -249,8 +252,7 @@ function LegPicker({ title, feed, leg, onChange, idPrefix }: { title: string; fe
           id={`${idPrefix}-route`}
           value={leg.routeId}
           onChange={(e) => {
-            const s = routeStops(feed, e.target.value)
-            onChange({ routeId: e.target.value, fromStopId: s[0]?.id ?? '', toStopId: s.at(-1)?.id ?? '' })
+            onChange({ routeId: e.target.value, ...routeEnds(feed, e.target.value) })
           }}
         >
           {[...feed.routes.values()].map((r) => (
@@ -262,7 +264,15 @@ function LegPicker({ title, feed, leg, onChange, idPrefix }: { title: string; fe
       </label>
       <label className="field">
         <span className="field-label">Get on at</span>
-        <select id={`${idPrefix}-from`} value={leg.fromStopId} onChange={(e) => onChange({ ...leg, fromStopId: e.target.value })}>
+        <select
+          id={`${idPrefix}-from`}
+          value={leg.fromStopId}
+          onChange={(e) => {
+            const reach = stopsAfter(feed, leg.routeId, e.target.value)
+            const to = reach.has(leg.toStopId) ? leg.toStopId : (stops.filter((s) => reach.has(s.id)).at(-1)?.id ?? leg.toStopId)
+            onChange({ ...leg, fromStopId: e.target.value, toStopId: to })
+          }}
+        >
           {stops.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
@@ -273,7 +283,7 @@ function LegPicker({ title, feed, leg, onChange, idPrefix }: { title: string; fe
       <label className="field">
         <span className="field-label">Get off at</span>
         <select id={`${idPrefix}-to`} value={leg.toStopId} onChange={(e) => onChange({ ...leg, toStopId: e.target.value })}>
-          {stops.map((s) => (
+          {(ahead.length ? ahead : stops).map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
             </option>
